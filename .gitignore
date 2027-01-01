@@ -1,0 +1,37 @@
+# Xcode
+build/
+DerivedData/
+*.xcuserstate
+*.xccheckout
+*.moved-aside
+*.hmap
+*.ipa
+*.dSYM.zip
+*.dSYM
+xcuserdata/
+*.xcworkspace
+!default.xcworkspace
+playground.xcworkspace
+
+# CocoaPods / SPM
+Pods/
+.spm/
+.swiftpm/
+Package.resolved
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# Ruffle binaries (large) – download in CI or document
+Resources/Ruffle/*.js
+Resources/Ruffle/*.wasm
+!Resources/Ruffle/README.txt
+
+# Secrets
+*.p12
+*.mobileprovision
+AuthKey_*.p8
+.env
+secrets/
