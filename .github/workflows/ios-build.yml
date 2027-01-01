@@ -19,7 +19,8 @@ on:
 jobs:
   build:
     name: Build ZolBrowser
-    runs-on: macos-14          # Apple Silicon runner with Xcode
+    # macos-14 was retired Nov 2026; use macos-15 (or macos-latest)
+    runs-on: macos-15
 
     steps:
       - name: Checkout
@@ -27,19 +28,35 @@ jobs:
 
       - name: Select Xcode
         run: |
-          # Use the newest available Xcode on the runner
-          sudo xcode-select -s /Applications/Xcode_15.4.app/Contents/Developer || \
-          sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
+          echo "Available Xcode apps:"
+          ls /Applications | grep -i xcode || true
+          # Prefer newest available Xcode on the runner
+          if [ -d /Applications/Xcode.app ]; then
+            sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
+          elif [ -d /Applications/Xcode_16.4.app ]; then
+            sudo xcode-select -s /Applications/Xcode_16.4.app/Contents/Developer
+          elif [ -d /Applications/Xcode_16.3.app ]; then
+            sudo xcode-select -s /Applications/Xcode_16.3.app/Contents/Developer
+          elif [ -d /Applications/Xcode_16.2.app ]; then
+            sudo xcode-select -s /Applications/Xcode_16.2.app/Contents/Developer
+          elif [ -d /Applications/Xcode_16.0.app ]; then
+            sudo xcode-select -s /Applications/Xcode_16.0.app/Contents/Developer
+          elif [ -d /Applications/Xcode_15.4.app ]; then
+            sudo xcode-select -s /Applications/Xcode_15.4.app/Contents/Developer
+          else
+            echo "Using default xcode-select path"
+            xcode-select -p
+          fi
           xcodebuild -version
+          xcrun simctl list devices available | head -40 || true
 
       - name: Install XcodeGen
         run: |
           brew install xcodegen || true
-          # fallback if brew is slow
           if ! command -v xcodegen &>/dev/null; then
             curl -L https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip -o xcodegen.zip
             unzip -o xcodegen.zip
-            sudo mv xcodegen /usr/local/bin/
+            sudo mv xcodegen /usr/local/bin/ || sudo mv xcodegen /opt/homebrew/bin/
           fi
           xcodegen --version
 
@@ -57,8 +74,6 @@ jobs:
         if: steps.cache-ruffle.outputs.cache-hit != 'true'
         run: |
           mkdir -p Resources/Ruffle
-          # Grab a recent self-hosted build from the official repo releases
-          # (nightly asset names change – this is a best-effort download)
           curl -sL "https://api.github.com/repos/ruffle-rs/ruffle/releases/latest" \
             | python3 -c "
           import sys, json, urllib.request
@@ -71,9 +86,8 @@ jobs:
                   url = a['browser_download_url']
                   break
           if not url and assets:
-              # fallback: first zip that looks like web
               for a in assets:
-                  if a['name'].endswith('.zip') and 'linux' not in a['name'].lower() and 'windows' not in a['name'].lower() and 'macos' not in a['name'].lower():
+                  if a['name'].endswith('.zip') and 'linux' not in a['name'].lower() and 'windows' not in a['name'].lower() and 'macos' not in a['name'].lower() and 'android' not in a['name'].lower():
                       url = a['browser_download_url']
                       break
           if url:
@@ -85,7 +99,6 @@ jobs:
           "
           if [ -s ruffle.zip ]; then
             unzip -o ruffle.zip -d ruffle_tmp || true
-            # Find ruffle.js / *.wasm and copy
             find ruffle_tmp -name 'ruffle.js' -exec cp {} Resources/Ruffle/ \;
             find ruffle_tmp -name '*.wasm' -exec cp {} Resources/Ruffle/ \;
             ls -la Resources/Ruffle/ || true
@@ -96,16 +109,8 @@ jobs:
           CONFIG: ${{ github.event.inputs.configuration || 'Debug' }}
         run: |
           set -o pipefail
+          # Prefer generic destination so we don't depend on a specific simulator name
           xcodebuild \
-            -project ZolBrowser.xcodeproj \
-            -scheme ZolBrowser \
-            -configuration "$CONFIG" \
-            -sdk iphonesimulator \
-            -destination 'platform=iOS Simulator,name=iPhone 15,OS=latest' \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGN_IDENTITY="" \
-            CODE_SIGNING_REQUIRED=NO \
-            build | xcpretty || xcodebuild \
             -project ZolBrowser.xcodeproj \
             -scheme ZolBrowser \
             -configuration "$CONFIG" \
@@ -123,18 +128,6 @@ jobs:
           path: |
             build/**
             **/Build/Products/**/*.app
+            ~/Library/Developer/Xcode/DerivedData/**/Build/Products/**/*.app
           if-no-files-found: warn
           retention-days: 7
-
-  # Optional: real device / TestFlight path (needs secrets)
-  # Uncomment and add APPLE_TEAM_ID, CERTIFICATES_P12, etc. when you are ready
-  # archive:
-  #   needs: build
-  #   runs-on: macos-14
-  #   if: github.ref == 'refs/heads/main'
-  #   steps:
-  #     - uses: actions/checkout@v4
-  #     - run: xcodegen generate
-  #     - name: Install certificates
-  #       ...
-  #     - run: xcodebuild archive ...
