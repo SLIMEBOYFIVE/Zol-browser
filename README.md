@@ -51,6 +51,7 @@ You can also trigger a build manually: **Actions → iOS Build → Run workflow*
 Options:
 
 - **AltStore / Sideloadly / TrollStore** (if your device & iOS version allow) using a simulator or ad-hoc build produced elsewhere.
+- **KSign / ESign** (if you have NO cert at all)
 - **Cloud Mac services** (MacStadium, AWS EC2 Mac, GitHub Codespaces with a Mac host, etc.) for a one-time archive + export.
 - Ask a friend with a Mac + free Apple ID to archive once and send you the IPA.
 - Later: add the commented “archive” job in the workflow and supply secrets (`APPLE_TEAM_ID`, certificates, provisioning profile) so Actions produces a real device IPA for you.
