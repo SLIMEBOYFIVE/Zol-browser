@@ -1,0 +1,140 @@
+name: iOS Build (no Mac required)
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+    inputs:
+      configuration:
+        description: "Build configuration"
+        required: true
+        default: "Debug"
+        type: choice
+        options:
+          - Debug
+          - Release
+
+jobs:
+  build:
+    name: Build ZolBrowser
+    runs-on: macos-14          # Apple Silicon runner with Xcode
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: |
+          # Use the newest available Xcode on the runner
+          sudo xcode-select -s /Applications/Xcode_15.4.app/Contents/Developer || \
+          sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
+          xcodebuild -version
+
+      - name: Install XcodeGen
+        run: |
+          brew install xcodegen || true
+          # fallback if brew is slow
+          if ! command -v xcodegen &>/dev/null; then
+            curl -L https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip -o xcodegen.zip
+            unzip -o xcodegen.zip
+            sudo mv xcodegen /usr/local/bin/
+          fi
+          xcodegen --version
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Cache Ruffle (optional)
+        id: cache-ruffle
+        uses: actions/cache@v4
+        with:
+          path: Resources/Ruffle
+          key: ruffle-selfhosted-v1
+
+      - name: Download Ruffle self-hosted (if missing)
+        if: steps.cache-ruffle.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p Resources/Ruffle
+          # Grab a recent self-hosted build from the official repo releases
+          # (nightly asset names change – this is a best-effort download)
+          curl -sL "https://api.github.com/repos/ruffle-rs/ruffle/releases/latest" \
+            | python3 -c "
+          import sys, json, urllib.request
+          data = json.load(sys.stdin)
+          assets = data.get('assets', [])
+          url = None
+          for a in assets:
+              name = a['name'].lower()
+              if 'selfhosted' in name or 'web-selfhosted' in name or (name.endswith('.zip') and 'nightly' in name and 'desktop' not in name):
+                  url = a['browser_download_url']
+                  break
+          if not url and assets:
+              # fallback: first zip that looks like web
+              for a in assets:
+                  if a['name'].endswith('.zip') and 'linux' not in a['name'].lower() and 'windows' not in a['name'].lower() and 'macos' not in a['name'].lower():
+                      url = a['browser_download_url']
+                      break
+          if url:
+              print(url)
+              urllib.request.urlretrieve(url, 'ruffle.zip')
+          else:
+              print('No suitable Ruffle asset found – continuing without it')
+              open('ruffle.zip', 'w').close()
+          "
+          if [ -s ruffle.zip ]; then
+            unzip -o ruffle.zip -d ruffle_tmp || true
+            # Find ruffle.js / *.wasm and copy
+            find ruffle_tmp -name 'ruffle.js' -exec cp {} Resources/Ruffle/ \;
+            find ruffle_tmp -name '*.wasm' -exec cp {} Resources/Ruffle/ \;
+            ls -la Resources/Ruffle/ || true
+          fi
+
+      - name: Build (simulator, no signing required)
+        env:
+          CONFIG: ${{ github.event.inputs.configuration || 'Debug' }}
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project ZolBrowser.xcodeproj \
+            -scheme ZolBrowser \
+            -configuration "$CONFIG" \
+            -sdk iphonesimulator \
+            -destination 'platform=iOS Simulator,name=iPhone 15,OS=latest' \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            build | xcpretty || xcodebuild \
+            -project ZolBrowser.xcodeproj \
+            -scheme ZolBrowser \
+            -configuration "$CONFIG" \
+            -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            build
+
+      - name: Upload build product
+        uses: actions/upload-artifact@v4
+        with:
+          name: ZolBrowser-${{ github.sha }}
+          path: |
+            build/**
+            **/Build/Products/**/*.app
+          if-no-files-found: warn
+          retention-days: 7
+
+  # Optional: real device / TestFlight path (needs secrets)
+  # Uncomment and add APPLE_TEAM_ID, CERTIFICATES_P12, etc. when you are ready
+  # archive:
+  #   needs: build
+  #   runs-on: macos-14
+  #   if: github.ref == 'refs/heads/main'
+  #   steps:
+  #     - uses: actions/checkout@v4
+  #     - run: xcodegen generate
+  #     - name: Install certificates
+  #       ...
+  #     - run: xcodebuild archive ...
