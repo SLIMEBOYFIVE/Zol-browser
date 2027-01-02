@@ -1,0 +1,43 @@
+name: Build unsigned IPA
+
+on:
+  workflow_dispatch:
+
+jobs:
+  ipa:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Generate Xcode project (if using XcodeGen)
+        run: |
+          SPEC=$(find . -name project.yml -not -path './.github/*' | head -n 1)
+          if [ -n "$SPEC" ]; then
+            brew install xcodegen
+            xcodegen generate --spec "$SPEC"
+          fi
+
+      - name: Build for a real iPhone, without signing
+        run: |
+          PROJ=$(find . -name '*.xcodeproj' | head -n 1)
+          SCHEME=$(xcodebuild -list -json -project "$PROJ" | jq -r '.project.schemes[0] // .project.targets[0]')
+          xcodebuild -project "$PROJ" -scheme "$SCHEME" \
+            -configuration Release -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package IPA
+        run: |
+          APP=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' | head -n 1)
+          test -n "$APP"
+          mkdir Payload
+          cp -R "$APP" Payload/
+          zip -qry Zol-unsigned.ipa Payload
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Zol-unsigned-ipa
+          path: Zol-unsigned.ipa
+          
